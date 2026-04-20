@@ -2,7 +2,7 @@
 
 #include <math.h>
 
-#include "sensors_bmi088_spi_ms5611.h"
+#include "sensors_bmi088_spi_ms5611_qmc5883p.h"
 #include "debug_cf.h"
 #include "esp_log.h"
 
@@ -27,6 +27,9 @@
 #include "bmi088_config.h"
 #include "bmi088.h"
 #include "estimator_kalman.h" // 提供 quadIsFlying 状态
+#include "estimator_kalman_private.h" // taskEstimatorState
+#include "estimator.h"   // estimatorEnqueueYawError
+#include "qmc5883p.h"
 
 #define GYRO_ADD_RAW_AND_VARIANCE_LOG_VALUES // 记录陀螺仪原始值和方差
 #define GYRO_DYNAMIC_CALIBRATION_ENABLED 1   // 启用陀螺仪动态校准
@@ -39,6 +42,9 @@
 #define SENSORS_STARTUP_TIME_MS 2000                                     // 上电后等待传感器稳定
 #define SENSORS_READ_BARO_HZ 50                                          // 气压计读取频率
 #define SENSORS_DELAY_BARO (SENSORS_READ_RATE_HZ / SENSORS_READ_BARO_HZ) // 气压计读取分频
+
+#define SENSORS_READ_MAG_HZ 50                                            // 磁力计读取频率
+#define SENSORS_DELAY_MAG (SENSORS_READ_RATE_HZ / SENSORS_READ_MAG_HZ)   // 磁力计读取分频
 
 #define SENSORS_BMI088_GYRO_FS_CFG BMI088_CONFIG_GYRO_RANGE
 #define SENSORS_BMI088_GYRO_RANGE_DPS 2000.0f                                              // 陀螺仪量程（dps）
@@ -164,6 +170,34 @@ static float accNotchBandwidthApplied = 0.0f;
 
 static bool isBarometerPresent = false;               // 是否检测到气压计
 static uint8_t baroMeasDelayMin = SENSORS_DELAY_BARO; // 气压计最小测量间隔
+
+// ========== QMC5883P 磁力计 ==========
+static qmc5883p_dev_t magDev;
+static bool isMagnetometerPresent = false;
+static uint8_t magMeasDelayMin = SENSORS_DELAY_MAG;
+
+// 硬铁校准偏移 (raw LSB)
+static float magOffsetX = 0.0f;
+static float magOffsetY = 0.0f;
+static float magOffsetZ = 0.0f;
+// 软铁校准缩放 (1.0 = 无校正)
+static float magScaleX = 1.0f;
+static float magScaleY = 1.0f;
+static float magScaleZ = 1.0f;
+// Yaw 融合参数
+static float magYawStdDev = 0.3f;   // 磁力计航向测量噪声标准差 (rad)
+static uint8_t magYawEnabled = 1;   // 是否启用磁力计航向融合
+static float magDeclination = 0.0f; // 磁偏角 (rad)，东偏为正
+// 校准状态机
+static uint8_t magCalibrating = 0;  // 1=采集中，设回0自动计算
+static uint8_t magCalibPrev = 0;
+static float magCalibMinX, magCalibMaxX;
+static float magCalibMinY, magCalibMaxY;
+static float magCalibMinZ, magCalibMaxZ;
+static uint32_t magCalibSamples = 0;
+// 磁力计调试用原始数据
+static Axis3f magRawDebug;          // 校准后的磁力计数据 (gauss)
+static float magHeading = 0.0f;     // 校准后的磁航向 (deg)
 
 // BMI088 数据就绪标志
 static volatile bool bmi088AccDataReady = false;
@@ -328,15 +362,112 @@ static void sensorsTask(void *param)
             {
                 sensorsScaleBaro(&sensorData.baro);
                 baroMeasDelay = baroMeasDelayMin;
+            }
+        }
 
-                // 如需调试，可按更低频率打印气压计数据
-                // static uint8_t baroLogCount = 0;
-                // if (++baroLogCount >= 50)
-                // {
-                //     printf("%.2f, %.2f, %.2f \n",
-                //            sensorData.baro.pressure, sensorData.baro.temperature, sensorData.baro.asl);
-                //     baroLogCount = 0;
-                // }
+        // ========== 按分频读取磁力计 ==========
+        if (isMagnetometerPresent)
+        {
+            static uint8_t magMeasDelay = SENSORS_DELAY_MAG;
+            if (--magMeasDelay == 0)
+            {
+                qmc5883p_raw_data_t magRaw;
+                if (qmc5883pReadRaw(&magDev, &magRaw))
+                {
+                    float rawX = (float)magRaw.x;
+                    float rawY = (float)magRaw.y;
+                    float rawZ = (float)magRaw.z;
+
+                    // --- 校准状态机 ---
+                    if (magCalibrating && !magCalibPrev)
+                    {
+                        // 刚开始校准：初始化 min/max
+                        magCalibMinX = magCalibMaxX = rawX;
+                        magCalibMinY = magCalibMaxY = rawY;
+                        magCalibMinZ = magCalibMaxZ = rawZ;
+                        magCalibSamples = 0;
+                    }
+                    if (magCalibrating)
+                    {
+                        if (rawX < magCalibMinX) magCalibMinX = rawX;
+                        if (rawX > magCalibMaxX) magCalibMaxX = rawX;
+                        if (rawY < magCalibMinY) magCalibMinY = rawY;
+                        if (rawY > magCalibMaxY) magCalibMaxY = rawY;
+                        if (rawZ < magCalibMinZ) magCalibMinZ = rawZ;
+                        if (rawZ > magCalibMaxZ) magCalibMaxZ = rawZ;
+                        magCalibSamples++;
+                    }
+                    if (!magCalibrating && magCalibPrev && magCalibSamples > 100)
+                    {
+                        // 校准结束：计算硬铁偏移和软铁缩放
+                        magOffsetX = (magCalibMaxX + magCalibMinX) / 2.0f;
+                        magOffsetY = (magCalibMaxY + magCalibMinY) / 2.0f;
+                        magOffsetZ = (magCalibMaxZ + magCalibMinZ) / 2.0f;
+                        float rangeX = (magCalibMaxX - magCalibMinX) / 2.0f;
+                        float rangeY = (magCalibMaxY - magCalibMinY) / 2.0f;
+                        float rangeZ = (magCalibMaxZ - magCalibMinZ) / 2.0f;
+                        float avgRange = (rangeX + rangeY + rangeZ) / 3.0f;
+                        if (rangeX > 1.0f) magScaleX = avgRange / rangeX; else magScaleX = 1.0f;
+                        if (rangeY > 1.0f) magScaleY = avgRange / rangeY; else magScaleY = 1.0f;
+                        if (rangeZ > 1.0f) magScaleZ = avgRange / rangeZ; else magScaleZ = 1.0f;
+                        DEBUG_PRINTI("磁力计校准完成: 偏移(%.0f,%.0f,%.0f) 缩放(%.3f,%.3f,%.3f) 采样数=%lu\n",
+                                     magOffsetX, magOffsetY, magOffsetZ,
+                                     (double)magScaleX, (double)magScaleY, (double)magScaleZ,
+                                     (unsigned long)magCalibSamples);
+                    }
+                    magCalibPrev = magCalibrating;
+
+                    // --- 硬铁/软铁校正 ---
+                    float mx_cal = (rawX - magOffsetX) * magScaleX;
+                    float my_cal = (rawY - magOffsetY) * magScaleY;
+                    float mz_cal = (rawZ - magOffsetZ) * magScaleZ;
+
+                    // 轴映射：与 IMU 坐标系一致（raw Y→-X, raw X→Y, raw Z→Z）
+                    sensorData.mag.x = -my_cal;
+                    sensorData.mag.y =  mx_cal;
+                    sensorData.mag.z =  mz_cal;
+                    magRawDebug = sensorData.mag;
+
+                    // --- 倾斜补偿磁航向 → yawError ---
+                    if (magYawEnabled && gyroBiasFound)
+                    {
+                        float roll_rad  = taskEstimatorState.attitude.roll  * (float)M_PI / 180.0f;
+                        float pitch_rad = taskEstimatorState.attitude.pitch * (float)M_PI / 180.0f;
+
+                        float cr = cosf(roll_rad);
+                        float sr = sinf(roll_rad);
+                        float cp = cosf(pitch_rad);
+                        float sp = sinf(pitch_rad);
+
+                        float bx = sensorData.mag.x;
+                        float by = sensorData.mag.y;
+                        float bz = sensorData.mag.z;
+
+                        // 倾斜补偿：将磁力计投影到水平面
+                        float mx_comp =  bx * cp + bz * sp;
+                        float my_comp =  bx * sr * sp + by * cr - bz * sr * cp;
+
+                        float heading = atan2f(-my_comp, mx_comp) + magDeclination;
+
+                        // 归一化到 [-π, π]
+                        while (heading >  (float)M_PI) heading -= 2.0f * (float)M_PI;
+                        while (heading < -(float)M_PI) heading += 2.0f * (float)M_PI;
+
+                        magHeading = heading * 180.0f / (float)M_PI;
+
+                        float est_yaw_rad = taskEstimatorState.attitude.yaw * (float)M_PI / 180.0f;
+                        float yaw_error = heading - est_yaw_rad;
+                        while (yaw_error >  (float)M_PI) yaw_error -= 2.0f * (float)M_PI;
+                        while (yaw_error < -(float)M_PI) yaw_error += 2.0f * (float)M_PI;
+
+                        yawErrorMeasurement_t meas = {
+                            .yawError = yaw_error,
+                            .stdDev   = magYawStdDev
+                        };
+                        estimatorEnqueueYawError(&meas);
+                    }
+                }
+                magMeasDelay = magMeasDelayMin;
             }
         }
 
@@ -345,6 +476,10 @@ static void sensorsTask(void *param)
         if (isBarometerPresent)
         {
             xQueueOverwrite(barometerDataQueue, &sensorData.baro);
+        }
+        if (isMagnetometerPresent)
+        {
+            xQueueOverwrite(magnetometerDataQueue, &sensorData.mag);
         }
 
         xSemaphoreGive(dataReady);
@@ -397,6 +532,41 @@ static void sensorsDeviceInit(void)
             return;
         }
         DEBUG_PRINTI("skipBaroCheck=1, continuing without barometer\n");
+    }
+
+    // 初始化 QMC5883P（I2C1）
+    i2cdevInit(MAGNETOMETER_I2C_DEV);
+    vTaskDelay(M2T(50));
+
+    // I2C1 bus scan for diagnostics
+    {
+        DEBUG_PRINTI("I2C1 bus scan:\n");
+        uint8_t dummy;
+        int found = 0;
+        for (uint8_t addr = 0x08; addr < 0x78; addr++)
+        {
+            if (i2cdevRead(MAGNETOMETER_I2C_DEV, addr, 1, &dummy))
+            {
+                DEBUG_PRINTI("  device found at 0x%02X\n", addr);
+                found++;
+            }
+        }
+        if (found == 0)
+        {
+            DEBUG_PRINTW("  no device found on I2C1!\n");
+        }
+    }
+
+    if (qmc5883pInit(&magDev, MAGNETOMETER_I2C_DEV))
+    {
+        isMagnetometerPresent = true;
+        DEBUG_PRINTI("QMC5883P I2C init [OK]\n");
+        magMeasDelayMin = SENSORS_DELAY_MAG;
+    }
+    else
+    {
+        isMagnetometerPresent = false;
+        DEBUG_PRINTI("QMC5883P I2C init [FAIL]\n");
     }
 
     // 初始化默认滤波器参数
@@ -569,6 +739,17 @@ bool sensorsBmi088SpiMs5611Test(void)
     {
         DEBUG_PRINT("MS5611 test [FAIL]\n");
         testStatus = false;
+    }
+
+    // 自检 QMC5883P
+    if (isMagnetometerPresent && !qmc5883pTest(&magDev))
+    {
+        DEBUG_PRINT("QMC5883P test [FAIL]\n");
+        testStatus = false;
+    }
+    else if (isMagnetometerPresent)
+    {
+        DEBUG_PRINT("QMC5883P test [OK]\n");
     }
 
     return testStatus;
@@ -895,8 +1076,16 @@ LOG_ADD(LOG_FLOAT, zVariance, &gyroBiasRunning.variance.z)
 LOG_GROUP_STOP(gyro)
 #endif
 
+LOG_GROUP_START(mag)
+LOG_ADD(LOG_FLOAT, x, &magRawDebug.x)
+LOG_ADD(LOG_FLOAT, y, &magRawDebug.y)
+LOG_ADD(LOG_FLOAT, z, &magRawDebug.z)
+LOG_ADD(LOG_FLOAT, heading, &magHeading)
+LOG_GROUP_STOP(mag)
+
 PARAM_GROUP_START(imu_sensors)
 PARAM_ADD(PARAM_UINT8 | PARAM_RONLY, MS5611, &isBarometerPresent)
+PARAM_ADD(PARAM_UINT8 | PARAM_RONLY, QMC5883P, &isMagnetometerPresent)
 PARAM_ADD(PARAM_UINT8, skipBaro, &skipBaroCheck)
 PARAM_ADD(PARAM_UINT8, gyroNotchEn, &gyroNotchEnabled)
 PARAM_ADD(PARAM_FLOAT, gyroNotchHz, &gyroNotchCenterFreq)
@@ -908,3 +1097,16 @@ PARAM_ADD(PARAM_UINT8, accNotchEn, &accNotchEnabled)
 PARAM_ADD(PARAM_FLOAT, accNotchHz, &accNotchCenterFreq)
 PARAM_ADD(PARAM_FLOAT, accNotchBw, &accNotchBandwidth)
 PARAM_GROUP_STOP(imu_sensors)
+
+PARAM_GROUP_START(mag)
+PARAM_ADD(PARAM_UINT8, yawEn, &magYawEnabled)
+PARAM_ADD(PARAM_FLOAT, yawStdDev, &magYawStdDev)
+PARAM_ADD(PARAM_FLOAT, declination, &magDeclination)
+PARAM_ADD(PARAM_FLOAT, offX, &magOffsetX)
+PARAM_ADD(PARAM_FLOAT, offY, &magOffsetY)
+PARAM_ADD(PARAM_FLOAT, offZ, &magOffsetZ)
+PARAM_ADD(PARAM_FLOAT, scaleX, &magScaleX)
+PARAM_ADD(PARAM_FLOAT, scaleY, &magScaleY)
+PARAM_ADD(PARAM_FLOAT, scaleZ, &magScaleZ)
+PARAM_ADD(PARAM_UINT8, calibrate, &magCalibrating)
+PARAM_GROUP_STOP(mag)

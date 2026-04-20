@@ -1,5 +1,5 @@
-#ifndef __SENSORS_BMI088_SPI_MS5611_H__
-#define __SENSORS_BMI088_SPI_MS5611_H__
+#ifndef __SENSORS_BMI088_SPI_MS5611_QMC5883P_H__
+#define __SENSORS_BMI088_SPI_MS5611_QMC5883P_H__
 
 #include "sensors.h"
 
@@ -19,4 +19,4 @@ bool sensorsBmi088SpiMs5611ReadBaro(baro_t *baro);
 void sensorsBmi088SpiMs5611SetAccMode(accModes accMode);
 void sensorsBmi088SpiMs5611DataAvailableCallback(void);
 
-#endif /* __SENSORS_BMI088_SPI_MS5611_H__ */
+#endif /* __SENSORS_BMI088_SPI_MS5611_QMC5883P_H__ */
