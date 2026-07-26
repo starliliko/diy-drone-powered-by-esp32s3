@@ -85,7 +85,7 @@ bool qmc5883pInit(qmc5883p_dev_t *dev, I2C_Dev *i2cPort)
      *   reg 0x0B <- 0x08
      *   reg 0x0A <- 0xCD
      *
-     * Note: this is not compatible with legacy QMC5883L code snippets.
+     * Note: this is not compatible with older QMC5883-series code snippets.
      */
     if (!qmc5883pWriteByte(dev, QMC5883P_REG_SET_RESET, QMC5883P_SET_XYZ_SIGN))
     {

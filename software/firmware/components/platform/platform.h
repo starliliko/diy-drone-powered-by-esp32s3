@@ -29,8 +29,7 @@
 #define PLATFORM_DEVICE_TYPE_STRING_MAX_LEN (32 + 1)
 #define PLATFORM_DEVICE_TYPE_MAX_LEN (4 + 1)
 
-// #define SENSOR_INCLUDED_MPU6050_HMC5883L_MS5611 // 原配置
-#define SENSOR_INCLUDED_BMI088_SPI_MS5611 // DIY-Drone EP30配置
+#define SENSOR_INCLUDED_BMI088_SPI_MS5611_QMC5883P // DIY-Drone EP30 配置
 
 typedef enum
 {
@@ -46,16 +45,12 @@ typedef enum
     SensorImplementation_mpu9250_lps25h,
 #endif
 
-#ifdef SENSOR_INCLUDED_MPU6050_HMC5883L_MS5611
-    SensorImplementation_mpu6050_HMC5883L_MS5611,
-#endif
-
 #ifdef SENSOR_INCLUDED_BOSCH
     SensorImplementation_bosch,
 #endif
 
-#ifdef SENSOR_INCLUDED_BMI088_SPI_MS5611
-    SensorImplementation_bmi088_spi_ms5611,
+#ifdef SENSOR_INCLUDED_BMI088_SPI_MS5611_QMC5883P
+    SensorImplementation_bmi088_spi_ms5611_qmc5883p,
 #endif
 
     SensorImplementation_COUNT,

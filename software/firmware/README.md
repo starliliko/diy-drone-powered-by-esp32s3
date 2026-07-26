@@ -79,7 +79,7 @@ firmware/
 
 | 任务 | 文件 | 频率 / 优先级 | 说明 |
 | --- | --- | --- | --- |
-| `sensorsTask` | `core/crazyflie/hal/src/sensors_bmi088_spi_ms5611.c` | 1 kHz / 6 | BMI088 中断驱动,IMU 读取 + 磁力计 50 Hz 分频 + 倾斜补偿 yaw |
+| `sensorsTask` | `core/crazyflie/hal/src/sensors_bmi088_spi_ms5611_qmc5883p.c` | 1 kHz / 6 | BMI088 中断驱动，IMU 读取 + QMC5883P 50 Hz 分频 + 倾斜补偿 yaw |
 | `stabilizerTask` | `modules/src/stabilizer.c` | 1 kHz / 7 | 主稳定器循环:估计器 → 控制器 → 电机分配 |
 | `estimatorKalmanTask` | `modules/src/estimator_kalman_task.c` | 500 Hz 预测 / 4 | EKF;TOF 主观测,Baro 可选(`KALMAN_USE_BARO_UPDATE`) |
 | `commanderTask` | `modules/src/commander.c` | 事件 / 3 | 多源 setpoint 聚合(SBUS > TCP > CRTP) |

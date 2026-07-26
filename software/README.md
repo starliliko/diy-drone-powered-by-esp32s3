@@ -12,11 +12,11 @@ software/
 
 ## 飞控固件 — `firmware/`
 
-基于 ESP-IDF 5.x 构建，运行在 ESP32-S3 上。
+基于 ESP-IDF 5.5.1 构建，运行在 ESP32-S3 上。
 
 | 模块 | 说明 |
 |------|------|
-| 传感器驱动 | BMI088（SPI）、气压计（I2C）、光流（UART）中断采集与滤波 |
+| 传感器驱动 | BMI088（SPI）、MS5611 与 QMC5883P（I2C）、MTF01（UART）采集与滤波 |
 | 状态估计 | 扩展卡尔曼滤波器，融合 IMU / 气压 / 光流 |
 | 控制链路 | PID 级联：位置 → 速度 → 姿态 → 电机输出 |
 | 飞行模式 | 姿态稳定 · 定高 · 定点 |
@@ -32,7 +32,7 @@ idf.py build
 idf.py -p COMx flash monitor
 ```
 
-> 需要 ESP-IDF 5.x 环境。Windows 下可通过 ESP-IDF PowerShell 或 VS Code ESP-IDF 扩展进入环境。
+> 当前基准工具链为 ESP-IDF 5.5.1。Windows 下可通过 ESP-IDF PowerShell 或 VS Code ESP-IDF 扩展进入环境。
 
 ## 地面站 — `groundstation/`
 

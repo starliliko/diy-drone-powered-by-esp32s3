@@ -366,7 +366,7 @@ ESP32-S3 只有 **2 个硬件断点**，超过会报错。解决方法：
    - `commanderTask`：指令处理
    - `wifilink`：WiFi 通信
 
-4. **调试传感器**：在 `sensors_mpu6050.c` 中设置断点查看原始数据
+4. **调试传感器**：在 `sensors_bmi088_spi_ms5611_qmc5883p.c` 中设置断点查看原始数据
 5. **调试控制算法**：在 `controller_pid.c` 中查看 PID 输出
 6. **调试估计器**：在 `estimator_kalman.c` 中查看状态估计
 
