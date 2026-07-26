@@ -40,7 +40,8 @@ menu "ESPDrone Config"
             bool "Enable position hold mode"
             default y
             help
-                This enables position hold mode when pmw3901 sensors available.
+                This enables position hold mode when the MTF01 optical-flow and
+                rangefinder module is available.
         config ENABLE_COMMAND_MODE_SET
             bool "Enable \'setCommandermode\' to transform command"
             depends on ENABLE_POSITION_HOLD_MODE

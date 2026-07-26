@@ -248,24 +248,17 @@ void i2c_init() {
   i2c_mutex = xSemaphoreCreateMutex();
 }
 
-// 传感器1读取
-void read_mpu6050() {
+// 气压计读取
+void read_ms5611() {
   xSemaphoreTake(i2c_mutex, portMAX_DELAY);  // 获取总线控制权
-  i2c_master_write_read_device(I2C_NUM_0, MPU6050_ADDR, ...);
+  i2c_master_write_read_device(I2C_NUM_0, MS5611_ADDR, ...);
   xSemaphoreGive(i2c_mutex);                 // 释放总线
 }
 
-// 传感器2读取（不会冲突）
-void read_ms5611() {
+// 磁力计读取（与气压计共享 I2C 总线）
+void read_qmc5883p() {
   xSemaphoreTake(i2c_mutex, portMAX_DELAY);
-  i2c_master_write_read_device(I2C_NUM_0, MS5611_ADDR, ...);
-  xSemaphoreGive(i2c_mutex);
-}
-
-// 传感器3读取
-void read_hmc5883l() {
-  xSemaphoreTake(i2c_mutex, portMAX_DELAY);
-  i2c_master_write_read_device(I2C_NUM_0, HMC5883L_ADDR, ...);
+  i2c_master_write_read_device(I2C_NUM_0, QMC5883P_ADDR, ...);
   xSemaphoreGive(i2c_mutex);
 }
 ```
@@ -274,7 +267,7 @@ void read_hmc5883l() {
 ```
 sensorsTask              i2c_mutex              I2C 总线
     │                        │                      │
-    ├─ read_mpu6050()        │                      │
+    ├─ read_ms5611()         │                      │
     ├─ Take(mutex) ──────────┤                      │
     │                      [获取]                    │
     ├─ i2c_read() ───────────────────────────────→  │
@@ -282,7 +275,7 @@ sensorsTask              i2c_mutex              I2C 总线
     ├─ Give(mutex) ──────────┤                      │
     │                      [释放]                    │
     │                        │                      │
-    ├─ read_ms5611()         │                      │
+    ├─ read_qmc5883p()       │                      │
     ├─ Take(mutex) ──────────┤                      │
     │                      [获取]                    │
     ├─ i2c_read() ───────────────────────────────→  │
@@ -1281,9 +1274,8 @@ void read_all_sensors() {
   // 可能需要几毫秒
   xSemaphoreTake(i2c_mutex, portMAX_DELAY);
   
-  read_mpu6050();   // IMU
   read_ms5611();    // 气压计
-  read_hmc5883l();  // 磁力计
+  read_qmc5883p();  // 磁力计
   
   xSemaphoreGive(i2c_mutex);
 }
@@ -1529,7 +1521,7 @@ void process_data() {
 - 优先级反转问题演示
 - 优先级继承解决方案
 - **ESP-Drone 示例**: I2C 总线互斥访问
-  - MPU6050, MS5611, HMC5883L 共享 I2C 总线
+  - MS5611 与 QMC5883P 共享 I2C 总线，BMI088 使用独立 SPI 总线
   - 使用 Mutex 防止冲突
 
 #### 5. Spinlock 双核场景

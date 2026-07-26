@@ -17,7 +17,7 @@ I (9864) SYS: stabilizerTest = 0          ❌ 稳定控制器测试失败
 I (9864) SYS: estimatorKalmanTaskTest = 0  ❌ 卡尔曼滤波器测试失败
 ```
 
-**分析**: EP30 平台配置要求使用 BMI088 传感器（`SensorImplementation_bmi088_spi_ms5611`），上述测试失败表明传感器初始化存在问题。
+**分析**: EP30 平台配置要求使用 BMI088、MS5611 与 QMC5883P 传感器组合（`SensorImplementation_bmi088_spi_ms5611_qmc5883p`），上述测试失败表明传感器初始化存在问题。
 
 ### 错误日志
 ```
