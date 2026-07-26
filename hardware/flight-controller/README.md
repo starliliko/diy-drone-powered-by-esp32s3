@@ -24,8 +24,6 @@ flight-controller/
 ├── schematic.pdf            # 原理图
 ├── pcb-layout.pdf            # PCB 图纸
 ├── flight-controller.step   # 整板三维模型
-├── manufacturing/           # 后续稳定版本的生产文件
-├── images/                  # 后续补充的渲染图与实物图
 └── README.md
 ```
 
